@@ -34,7 +34,7 @@ class User(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
-    )
+    ) 
 
     conversations: Mapped[list["Conversation"]] = relationship(
         back_populates="user",
