@@ -1,6 +1,9 @@
+import logging
+
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.core.logging import configure_logging
 from app.main import app
 
 
@@ -25,3 +28,13 @@ def test_settings_database_urls() -> None:
 
     assert settings.async_database_url == "postgresql+asyncpg://u:p@db:5432/yt"
     assert settings.sync_database_url == "postgresql+psycopg://u:p@db:5432/yt"
+
+
+def test_configure_logging_sets_level_and_silences_sqlalchemy() -> None:
+    """configure_logging applies requested level and keeps sqlalchemy.engine at WARNING."""
+    configure_logging("DEBUG")
+    assert logging.getLogger().level == logging.DEBUG
+    assert logging.getLogger("sqlalchemy.engine").level == logging.WARNING
+
+    configure_logging("INFO")
+    assert logging.getLogger().level == logging.INFO

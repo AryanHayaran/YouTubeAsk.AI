@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -14,6 +15,8 @@ from app.models.message import Message, MessageRole
 from app.models.video import Video, VideoStatus
 from app.services.conversation_service import ConversationService
 from app.services.vector_store import RetrievedChunk, VectorStore
+
+logger = logging.getLogger(__name__)
 
 _SYSTEM_PROMPT = (
     "You are YouTubeAsk.AI, an assistant that answers user questions using only the provided "
@@ -107,6 +110,7 @@ class QuestionAnsweringService:
             )
         )
         if not ready_count:
+            logger.warning("QA rejected: no READY videos in conversation=%s", conversation_id)
             raise AppException(
                 status_code=status.HTTP_409_CONFLICT,
                 code="NO_READY_VIDEOS",
@@ -177,5 +181,10 @@ class QuestionAnsweringService:
         await session.commit()
         await session.refresh(user_message)
         await session.refresh(assistant_message)
+        logger.info(
+            "QA answered conversation=%s retrieved_chunks=%d",
+            conversation_id,
+            len(chunks),
+        )
 
         return user_message, assistant_message

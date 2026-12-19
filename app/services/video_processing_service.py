@@ -1,3 +1,4 @@
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,6 +14,8 @@ from app.clients.youtube_client import (
 )
 from app.models.video import Video, VideoStatus
 from app.services.vector_store import ChunkData, VectorStore
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -156,11 +159,14 @@ class VideoProcessingService:
         """Claim and process a video end-to-end; returns True if processed, False if skipped."""
         video = self.claim_video(session=session, video_id=video_id, is_retry=is_retry)
         if video is None:
+            logger.info("Skipping video=%s (already claimed or processed)", video_id)
             return False
 
+        logger.info("Processing video=%s (youtube_id=%s)", video.id, video.youtube_video_id)
         title, channel_name = self._youtube_client.fetch_metadata(video.youtube_video_id)
         segments = self._youtube_client.fetch_transcript(video.youtube_video_id)
         text_chunks = self.create_chunks(segments)
+        logger.debug("Created %d chunks for video=%s", len(text_chunks), video.id)
         embeddings = self._embedding_client.embed_texts_sync(
             [chunk.content for chunk in text_chunks]
         )
@@ -188,4 +194,5 @@ class VideoProcessingService:
         video.error_message = None
         video.updated_at = datetime.now(UTC)
         session.commit()
+        logger.info("Completed video=%s status=READY chunks=%d", video.id, len(chunk_data))
         return True

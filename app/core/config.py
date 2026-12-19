@@ -14,7 +14,8 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "YouTubeAsk.AI"
     APP_ENV: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
+    LOG_LEVEL: str = "INFO"
     API_V1_PREFIX: str = "/api/v1"
 
     POSTGRES_USER: str = "postgres"

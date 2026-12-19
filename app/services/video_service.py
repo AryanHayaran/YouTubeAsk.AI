@@ -1,3 +1,4 @@
+import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -12,6 +13,8 @@ from app.core.exceptions import AppException
 from app.core.redis import RedisManager, get_redis_manager
 from app.models.video import Video, VideoStatus
 from app.services.conversation_service import ConversationService
+
+logger = logging.getLogger(__name__)
 
 MAX_VIDEOS_PER_CONVERSATION = 5
 _YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
@@ -142,4 +145,10 @@ class VideoService:
 
         await session.refresh(video)
         self._get_redis_manager().enqueue_video_processing(video.id)
+        logger.info(
+            "Queued video=%s (youtube_id=%s) for conversation=%s",
+            video.id,
+            youtube_video_id,
+            conversation_id,
+        )
         return video

@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from fastapi import status
@@ -7,6 +8,8 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import AppException
 from app.models.conversation import Conversation
+
+logger = logging.getLogger(__name__)
 
 
 class ConversationService:
@@ -26,6 +29,7 @@ class ConversationService:
         session.add(conversation)
         await session.commit()
         await session.refresh(conversation)
+        logger.info("Created conversation=%s for user=%s", conversation.id, user_id)
         return conversation
 
     async def list_conversations(
@@ -85,3 +89,4 @@ class ConversationService:
         )
         await session.delete(conversation)
         await session.commit()
+        logger.info("Deleted conversation=%s for user=%s", conversation_id, user_id)
