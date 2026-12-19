@@ -107,6 +107,7 @@ class VideoService:
             )
         )
         if existing is not None:
+            logger.warning("Video rejected: duplicate (youtube_id=%s)", youtube_video_id)
             raise AppException(
                 status_code=status.HTTP_409_CONFLICT,
                 code="DUPLICATE_VIDEO",
@@ -117,6 +118,10 @@ class VideoService:
             select(func.count()).select_from(Video).where(Video.conversation_id == conversation_id)
         )
         if (video_count or 0) >= MAX_VIDEOS_PER_CONVERSATION:
+            logger.warning(
+                "Video rejected: 5-video limit reached (conversation_id=%s)",
+                conversation_id,
+            )
             raise AppException(
                 status_code=status.HTTP_409_CONFLICT,
                 code="VIDEO_LIMIT_REACHED",
@@ -145,10 +150,5 @@ class VideoService:
 
         await session.refresh(video)
         self._get_redis_manager().enqueue_video_processing(video.id)
-        logger.info(
-            "Queued video=%s (youtube_id=%s) for conversation=%s",
-            video.id,
-            youtube_video_id,
-            conversation_id,
-        )
+        logger.info("Video queued (video_id=%s, youtube_id=%s)", video.id, youtube_video_id)
         return video

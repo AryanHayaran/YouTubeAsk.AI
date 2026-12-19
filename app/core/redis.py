@@ -30,13 +30,19 @@ class RedisManager:
             task_reject_on_worker_lost=True,
             worker_prefetch_multiplier=1,
             broker_connection_retry_on_startup=True,
+            worker_hijack_root_logger=False,
         )
 
     def enqueue_video_processing(self, video_id: uuid.UUID) -> None:
         """Enqueue a video_id for asynchronous transcript & embedding processing."""
+        from app.core.logging import get_request_id
+
+        correlation_id = get_request_id()
+        headers = {"correlation_id": correlation_id} if correlation_id else None
         self.celery_app.send_task(
             PROCESS_VIDEO_TASK_NAME,
             args=[str(video_id)],
+            headers=headers,
         )
 
 

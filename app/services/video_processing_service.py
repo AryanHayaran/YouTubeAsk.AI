@@ -1,4 +1,5 @@
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -157,16 +158,14 @@ class VideoProcessingService:
         is_retry: bool = False,
     ) -> bool:
         """Claim and process a video end-to-end; returns True if processed, False if skipped."""
+        start = time.perf_counter()
         video = self.claim_video(session=session, video_id=video_id, is_retry=is_retry)
         if video is None:
-            logger.info("Skipping video=%s (already claimed or processed)", video_id)
             return False
 
-        logger.info("Processing video=%s (youtube_id=%s)", video.id, video.youtube_video_id)
         title, channel_name = self._youtube_client.fetch_metadata(video.youtube_video_id)
         segments = self._youtube_client.fetch_transcript(video.youtube_video_id)
         text_chunks = self.create_chunks(segments)
-        logger.debug("Created %d chunks for video=%s", len(text_chunks), video.id)
         embeddings = self._embedding_client.embed_texts_sync(
             [chunk.content for chunk in text_chunks]
         )
@@ -194,5 +193,11 @@ class VideoProcessingService:
         video.error_message = None
         video.updated_at = datetime.now(UTC)
         session.commit()
-        logger.info("Completed video=%s status=READY chunks=%d", video.id, len(chunk_data))
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
+        logger.info(
+            "Video ready (video_id=%s, chunks=%d, %.1fms)",
+            video.id,
+            len(chunk_data),
+            duration_ms,
+        )
         return True

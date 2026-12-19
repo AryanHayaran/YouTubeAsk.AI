@@ -1,7 +1,11 @@
+import logging
+
 import httpx
 
 from app.clients.youtube_client import PermanentProcessingError, TransientProcessingError
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 class EmbeddingClient:
@@ -51,13 +55,16 @@ class EmbeddingClient:
                     json={"model": self.model, "input": texts},
                 )
         except httpx.HTTPError as exc:
+            logger.warning("Embedding API request failed: %s", exc)
             raise TransientProcessingError(f"Embedding API request failed: {exc}") from exc
 
         if response.status_code == 429 or response.status_code >= 500:
+            logger.warning("Embedding API rate-limited/unavailable (HTTP %d)", response.status_code)
             raise TransientProcessingError(
                 f"Embedding API transient error HTTP {response.status_code}."
             )
         if response.status_code >= 400:
+            logger.error("Embedding API rejected request (HTTP %d)", response.status_code)
             raise PermanentProcessingError(
                 f"Embedding API rejected request (HTTP {response.status_code})."
             )

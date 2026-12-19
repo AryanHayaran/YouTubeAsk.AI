@@ -1,4 +1,5 @@
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -95,6 +96,7 @@ class QuestionAnsweringService:
         content: str,
     ) -> tuple[Message, Message]:
         """Answer a user question over READY videos and save both messages together."""
+        start = time.perf_counter()
         conversation = await self._conversation_service.get_conversation(
             session=session,
             user_id=user_id,
@@ -110,7 +112,7 @@ class QuestionAnsweringService:
             )
         )
         if not ready_count:
-            logger.warning("QA rejected: no READY videos in conversation=%s", conversation_id)
+            logger.warning("QA rejected: no READY videos (conversation_id=%s)", conversation_id)
             raise AppException(
                 status_code=status.HTTP_409_CONFLICT,
                 code="NO_READY_VIDEOS",
@@ -181,10 +183,12 @@ class QuestionAnsweringService:
         await session.commit()
         await session.refresh(user_message)
         await session.refresh(assistant_message)
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
         logger.info(
-            "QA answered conversation=%s retrieved_chunks=%d",
+            "QA answered (conversation_id=%s, chunks=%d, %.1fms)",
             conversation_id,
             len(chunks),
+            duration_ms,
         )
 
         return user_message, assistant_message

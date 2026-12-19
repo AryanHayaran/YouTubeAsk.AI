@@ -29,6 +29,9 @@ services:
 
   api:
     build: .
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./app:/app/app
     env_file:
       - path: .env
         required: false
@@ -48,6 +51,8 @@ services:
   celery_worker:
     build: .
     command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2
+    volumes:
+      - ./app:/app/app
     env_file:
       - path: .env
         required: false

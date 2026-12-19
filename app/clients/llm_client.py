@@ -1,8 +1,12 @@
+import logging
+
 import httpx
 from fastapi import status
 
 from app.core.config import get_settings
 from app.core.exceptions import AppException
+
+logger = logging.getLogger(__name__)
 
 
 class LLMClient:
@@ -42,12 +46,15 @@ class LLMClient:
                     },
                 )
         except httpx.HTTPError as exc:
+            logger.error("LLM provider network error: %s", exc)
             raise AppException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 code="LLM_PROVIDER_ERROR",
                 message="Failed to reach LLM provider.",
             ) from exc
 
+        if response.status_code == 429:
+            logger.warning("LLM provider rate-limited (HTTP 429)")
         if response.status_code >= 400:
             raise AppException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
