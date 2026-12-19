@@ -7,7 +7,12 @@ from fastapi.testclient import TestClient
 
 from app.api.deps import get_current_user
 from app.api.v1.videos import get_video_service
-from app.clients.youtube_client import PermanentProcessingError, TranscriptSegment
+from app.clients.youtube_client import (
+    PermanentProcessingError,
+    TranscriptSegment,
+    TransientProcessingError,
+    YouTubeClient,
+)
 from app.core.database import get_db_session
 from app.core.exceptions import AppException
 from app.main import app
@@ -292,3 +297,35 @@ def test_process_video_permanent_error_raises() -> None:
 
     with pytest.raises(PermanentProcessingError):
         service.process_video(session=MagicMock(), video_id=video.id)
+
+
+def test_youtube_client_returns_concise_errors_and_falls_back_to_non_english(monkeypatch) -> None:
+    """YouTubeClient strips verbose library banners and falls back to non-English captions."""
+    from youtube_transcript_api import NoTranscriptFound, TranscriptsDisabled
+
+    fake_api = MagicMock()
+    fake_api.fetch.side_effect = TranscriptsDisabled("vid1")
+    monkeypatch.setattr("app.clients.youtube_client.YouTubeTranscriptApi", lambda: fake_api)
+
+    yt = YouTubeClient()
+    with pytest.raises(PermanentProcessingError) as disabled_exc:
+        yt.fetch_transcript("vid1")
+    assert str(disabled_exc.value) == "Captions are disabled for this video."
+
+    # Fallback to first available language when English is missing
+    fake_api.fetch.side_effect = NoTranscriptFound("vid2", ["en"], {})
+    fallback_transcript = MagicMock()
+    fallback_transcript.fetch.return_value = [{"text": "Namaste", "start": 0.0, "duration": 2.0}]
+    fake_api.list.return_value = [fallback_transcript]
+
+    segments = yt.fetch_transcript("vid2")
+    assert len(segments) == 1
+    assert segments[0].text == "Namaste"
+
+    # Transient error message stays short
+    from youtube_transcript_api import CouldNotRetrieveTranscript
+
+    fake_api.fetch.side_effect = CouldNotRetrieveTranscript("vid3")
+    with pytest.raises(TransientProcessingError) as transient_exc:
+        yt.fetch_transcript("vid3")
+    assert str(transient_exc.value) == "Could not retrieve transcript from YouTube."

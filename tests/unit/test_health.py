@@ -38,3 +38,24 @@ def test_configure_logging_sets_level_and_silences_sqlalchemy() -> None:
 
     configure_logging("INFO")
     assert logging.getLogger().level == logging.INFO
+
+
+def test_cors_allows_frontend_origin() -> None:
+    """CORS allows configured frontend origin and handles preflight OPTIONS."""
+    client = TestClient(app)
+    origin = "http://localhost:5173"
+
+    preflight = client.options(
+        "/api/v1/auth/login",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization,Content-Type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == origin
+
+    resp = client.get("/api/v1/health", headers={"Origin": origin})
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == origin
