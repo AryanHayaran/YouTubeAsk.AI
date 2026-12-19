@@ -14,7 +14,8 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "YouTubeAsk.AI"
     APP_ENV: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
+    LOG_LEVEL: str = "INFO"
     API_V1_PREFIX: str = "/api/v1"
 
     POSTGRES_USER: str = "postgres"
@@ -34,9 +35,13 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
+    EMBEDDING_API_BASE_URL: str = "https://api.openai.com/v1"
     EMBEDDING_API_KEY: str = ""
+    EMBEDDING_MODEL: str = "text-embedding-3-small"
     EMBEDDING_DIMENSION: int = 1536
+    LLM_API_BASE_URL: str = "https://api.openai.com/v1"
     LLM_API_KEY: str = ""
+    LLM_MODEL: str = "gpt-4o-mini"
 
     @property
     def async_database_url(self) -> str:
