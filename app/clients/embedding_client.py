@@ -64,12 +64,23 @@ class EmbeddingClient:
                 f"Embedding API transient error HTTP {response.status_code}."
             )
         if response.status_code >= 400:
-            logger.error("Embedding API rejected request (HTTP %d)", response.status_code)
+            logger.error(
+                "Embedding API HTTP %d error body: %s",
+                response.status_code,
+                response.text[:500],
+            )
             raise PermanentProcessingError(
                 f"Embedding API rejected request (HTTP {response.status_code})."
             )
 
-        return self._parse_embeddings(response.json())
+        vectors = self._parse_embeddings(response.json())
+        logger.info(
+            "Embedding API sync response (model=%s, vectors=%d, dim=%d)",
+            self.model,
+            len(vectors),
+            len(vectors[0]) if vectors else 0,
+        )
+        return vectors
 
     async def embed_text_async(self, text: str) -> list[float]:
         """Generate a single embedding asynchronously for FastAPI question answering."""
@@ -81,6 +92,14 @@ class EmbeddingClient:
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json={"model": self.model, "input": [text]},
             )
+        if response.status_code >= 400:
+            logger.error(
+                "Embedding API async HTTP %d error body: %s",
+                response.status_code,
+                response.text[:500],
+            )
         response.raise_for_status()
-        return self._parse_embeddings(response.json())[0]
+        vector = self._parse_embeddings(response.json())[0]
+        logger.info("Embedding API async response (model=%s, dim=%d)", self.model, len(vector))
+        return vector
 

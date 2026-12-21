@@ -27,3 +27,5 @@ htmlcov/
 .DS_Store
 Thumbs.db
 docs/
+Docs/
+logs/

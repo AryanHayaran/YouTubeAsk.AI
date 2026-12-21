@@ -17,12 +17,14 @@ class LLMClient:
         base_url: str | None = None,
         api_key: str | None = None,
         model: str | None = None,
+        temperature: float | None = None,
         timeout_seconds: float = 60.0,
     ) -> None:
         settings = get_settings()
         self.base_url = (base_url or settings.LLM_API_BASE_URL).rstrip("/")
         self.api_key = api_key if api_key is not None else settings.LLM_API_KEY
         self.model = model or settings.LLM_MODEL
+        self.temperature = temperature if temperature is not None else settings.LLM_TEMPERATURE
         self.timeout_seconds = timeout_seconds
 
     async def generate_answer(self, messages: list[dict[str, str]]) -> str:
@@ -34,16 +36,19 @@ class LLMClient:
                 message="LLM_API_KEY is not configured.",
             )
 
+        payload: dict[str, object] = {
+            "model": self.model,
+            "messages": messages,
+        }
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
+
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                 response = await client.post(
                     f"{self.base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={
-                        "model": self.model,
-                        "messages": messages,
-                        "temperature": 0.2,
-                    },
+                    json=payload,
                 )
         except httpx.HTTPError as exc:
             logger.error("LLM provider network error: %s", exc)
@@ -55,6 +60,12 @@ class LLMClient:
 
         if response.status_code == 429:
             logger.warning("LLM provider rate-limited (HTTP 429)")
+        elif response.status_code >= 400:
+            logger.error(
+                "LLM provider HTTP %d error body: %s",
+                response.status_code,
+                response.text[:500],
+            )
         if response.status_code >= 400:
             raise AppException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -72,4 +83,11 @@ class LLMClient:
                 message="Invalid response format from LLM provider.",
             ) from exc
 
-        return str(content).strip()
+        answer = str(content).strip()
+        logger.info(
+            "LLM response received (model=%s, chars=%d, preview=%r)",
+            self.model,
+            len(answer),
+            answer[:200],
+        )
+        return answer

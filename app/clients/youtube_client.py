@@ -61,6 +61,11 @@ class YouTubeClient:
         data = response.json()
         title = data.get("title")
         channel_name = data.get("author_name")
+        logger.info(
+            "YouTube metadata fetched (youtube_id=%s, title=%r)",
+            youtube_video_id,
+            str(title)[:80] if title else None,
+        )
         return (
             str(title)[:500] if title else None,
             str(channel_name)[:255] if channel_name else None,
@@ -137,4 +142,9 @@ class YouTubeClient:
 
         if not segments:
             raise PermanentProcessingError("Video transcript is empty.")
+        logger.info(
+            "YouTube transcript fetched (youtube_id=%s, segments=%d)",
+            youtube_video_id,
+            len(segments),
+        )
         return segments

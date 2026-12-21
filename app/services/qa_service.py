@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.embedding_client import EmbeddingClient
 from app.clients.llm_client import LLMClient
 from app.clients.youtube_client import PermanentProcessingError
+from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.models.message import Message, MessageRole
 from app.models.video import Video, VideoStatus
@@ -19,12 +20,17 @@ from app.services.vector_store import RetrievedChunk, VectorStore
 
 logger = logging.getLogger(__name__)
 
+_NO_ANSWER_MARKER = "[NO_ANSWER]"
+_NO_RELEVANT_INFO_MESSAGE = "The videos in this conversation don't cover that topic."
+
 _SYSTEM_PROMPT = (
-    "You are YouTubeAsk.AI, an assistant that answers user questions using only the provided "
-    "YouTube video transcript excerpts. Ground every claim in the retrieved excerpts and "
-    "reference the relevant timestamps when helpful. If the retrieved transcripts do not "
-    "contain enough information to answer the question, state that clearly rather than "
-    "guessing or inventing facts."
+    "You are YouTubeAsk.AI, a helpful assistant that answers questions using only the "
+    "video content provided below. Ground every claim in the video content and reference "
+    "timestamps when helpful. Only if NONE of the user's question can be answered from the "
+    f"video content, start your reply with {_NO_ANSWER_MARKER} followed by one short, natural "
+    "sentence like 'The video doesn't explain <topic>.' — do not mention 'transcript excerpts' "
+    "or internal context. If only part of the question is covered, answer the covered part "
+    "and briefly note what isn't covered without using the marker."
 )
 
 
@@ -38,7 +44,8 @@ class QuestionAnsweringService:
         embedding_client: EmbeddingClient | None = None,
         llm_client: LLMClient | None = None,
         history_limit: int = 6,
-        top_k: int = 5,
+        top_k: int = 8,
+        max_distance: float | None = None,
     ) -> None:
         self._conversation_service = conversation_service or ConversationService()
         self._vector_store = vector_store or VectorStore()
@@ -46,6 +53,9 @@ class QuestionAnsweringService:
         self._llm_client = llm_client or LLMClient()
         self._history_limit = history_limit
         self._top_k = top_k
+        self._max_distance = (
+            max_distance if max_distance is not None else get_settings().RAG_MAX_COSINE_DISTANCE
+        )
 
     @staticmethod
     def _format_timestamp(seconds: float) -> str:
@@ -142,24 +152,46 @@ class QuestionAnsweringService:
             conversation_id=conversation_id,
             query_embedding=query_embedding,
             top_k=self._top_k,
+            max_distance=self._max_distance,
+        )
+        chunks = [c for c in chunks if c.distance <= self._max_distance]
+        logger.info(
+            "RAG retrieved %d chunks (conversation_id=%s, distances=%s)",
+            len(chunks),
+            conversation_id,
+            [round(c.distance, 3) for c in chunks],
         )
 
-        prompt_messages = self._build_prompt_messages(
-            question=content,
-            history=recent_history,
-            chunks=chunks,
-        )
-        answer_text = await self._llm_client.generate_answer(prompt_messages)
+        if not chunks:
+            answer_text = _NO_RELEVANT_INFO_MESSAGE
+            citations: list[dict[str, object]] = []
+        else:
+            prompt_messages = self._build_prompt_messages(
+                question=content,
+                history=recent_history,
+                chunks=chunks,
+            )
+            answer_text = await self._llm_client.generate_answer(prompt_messages)
+            is_full_refusal = False
+            if answer_text.startswith(_NO_ANSWER_MARKER):
+                answer_text = (
+                    answer_text[len(_NO_ANSWER_MARKER) :].strip() or _NO_RELEVANT_INFO_MESSAGE
+                )
+                is_full_refusal = "\n\n" not in answer_text
 
-        citations = [
-            {
-                "video_id": str(chunk.video_id),
-                "chunk_id": str(chunk.chunk_id),
-                "start_time": chunk.start_time,
-                "end_time": chunk.end_time,
-            }
-            for chunk in chunks
-        ]
+            citations = (
+                []
+                if is_full_refusal
+                else [
+                    {
+                        "video_id": str(chunk.video_id),
+                        "chunk_id": str(chunk.chunk_id),
+                        "start_time": chunk.start_time,
+                        "end_time": chunk.end_time,
+                    }
+                    for chunk in chunks
+                ]
+            )
 
         now = datetime.now(UTC)
         user_message = Message(
@@ -185,10 +217,12 @@ class QuestionAnsweringService:
         await session.refresh(assistant_message)
         duration_ms = round((time.perf_counter() - start) * 1000, 1)
         logger.info(
-            "QA answered (conversation_id=%s, chunks=%d, %.1fms)",
+            "QA answered (conversation_id=%s, chunks=%d, citations=%d, %.1fms, preview=%r)",
             conversation_id,
             len(chunks),
+            len(citations),
             duration_ms,
+            answer_text[:200],
         )
 
         return user_message, assistant_message

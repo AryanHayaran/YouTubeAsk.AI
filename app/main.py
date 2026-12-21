@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
-    configure_logging(settings.LOG_LEVEL)
+    configure_logging(settings.LOG_LEVEL, settings.LOG_FILE)
     app = FastAPI(
         title=settings.APP_NAME,
         debug=settings.DEBUG,

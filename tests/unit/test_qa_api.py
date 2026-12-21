@@ -323,3 +323,115 @@ def test_ask_question_provider_failure_does_not_save_orphan_user_message(qa_setu
     assert emb_fail.status_code == 502
     assert emb_fail.json()["detail"]["code"] == "EMBEDDING_PROVIDER_ERROR"
     assert messages == []
+
+
+async def test_llm_client_omits_temperature_by_default_and_logs_400(monkeypatch, caplog) -> None:
+    """LLMClient omits temperature when unset and logs upstream 4xx error body."""
+    import logging
+
+    import httpx
+
+    from app.clients.llm_client import LLMClient
+
+    captured_json: dict = {}
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, _url, **_kwargs):
+            captured_json.update(_kwargs["json"])
+            return httpx.Response(400, text='{"error":"unsupported parameter: temperature"}')
+
+    monkeypatch.setattr("app.clients.llm_client.httpx.AsyncClient", _FakeAsyncClient)
+    client = LLMClient(api_key="test-key", model="gpt-6-luna", temperature=None)
+
+    with caplog.at_level(logging.ERROR, logger="app.clients.llm_client"):
+        with pytest.raises(AppException) as exc_info:
+            await client.generate_answer([{"role": "user", "content": "hi"}])
+
+    assert exc_info.value.status_code == 502
+    assert "temperature" not in captured_json
+    assert any("unsupported parameter" in rec.getMessage() for rec in caplog.records)
+
+
+def test_ask_question_unrelated_returns_clean_message_without_citations(qa_setup) -> None:
+    """When chunks exceed max_distance or LLM returns [NO_ANSWER], citations are omitted."""
+    (
+        client,
+        _user_a,
+        conv_id,
+        video_id,
+        chunk_id,
+        _old_time,
+        _conversations,
+        videos,
+        _messages,
+        _emb,
+        llm_client,
+    ) = qa_setup
+
+    videos.append(
+        Video(
+            id=video_id,
+            conversation_id=conv_id,
+            youtube_video_id="abc123xyz",
+            title="Zip Compression",
+            status=VideoStatus.READY.value,
+        )
+    )
+
+    # Case 1: retrieved chunk is too distant (unrelated) -> skip LLM & return no citations
+    qa_override = app.dependency_overrides[get_qa_service]()
+    qa_override._vector_store.search_similar_chunks = AsyncMock(
+        return_value=[
+            RetrievedChunk(
+                chunk_id=chunk_id,
+                video_id=video_id,
+                video_title="Zip Compression",
+                content="Huffman coding compresses files.",
+                start_time=10.0,
+                end_time=20.0,
+                distance=0.85,
+            )
+        ]
+    )
+    resp1 = client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"content": "How does Uber architecture work?"},
+    )
+    assert resp1.status_code == 201
+    assert resp1.json()["assistant_message"]["citations"] is None
+    assert "don't cover" in resp1.json()["assistant_message"]["content"].lower()
+    llm_client.generate_answer.assert_not_called()
+
+    # Case 2: chunk passes threshold, but LLM marks [NO_ANSWER] -> strip marker & omit citations
+    qa_override._vector_store.search_similar_chunks = AsyncMock(
+        return_value=[
+            RetrievedChunk(
+                chunk_id=chunk_id,
+                video_id=video_id,
+                video_title="Zip Compression",
+                content="Huffman coding compresses files.",
+                start_time=10.0,
+                end_time=20.0,
+                distance=0.40,
+            )
+        ]
+    )
+    llm_client.generate_answer = AsyncMock(
+        return_value="[NO_ANSWER] That topic isn't covered in this video."
+    )
+    resp2 = client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"content": "Does it cover Kafka?"},
+    )
+    assert resp2.status_code == 201
+    assert resp2.json()["assistant_message"]["content"] == "That topic isn't covered in this video."
+    assert resp2.json()["assistant_message"]["citations"] is None
