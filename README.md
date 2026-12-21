@@ -11,6 +11,12 @@ Long technical and educational videos make it hard to locate specific concepts o
 - Atomic DB task claiming, bounded exponential-backoff retries, and idempotent vector writes.
 - Conversation-scoped `pgvector` retrieval over `READY` videos with atomic message persistence.
 
+## Demo Video
+
+[![Watch the YouTubeAsk.AI Demo](https://img.youtube.com/vi/tmg9K706Bzk/hqdefault.jpg)](https://www.youtube.com/watch?v=tmg9K706Bzk)
+
+Watch the walkthrough on YouTube: [YouTubeAsk.AI Demo](https://www.youtube.com/watch?v=tmg9K706Bzk)
+
 ## 2. Key Features
 
 - **JWT Authentication:** User signup and login with Argon2 password hashing (`pwdlib`) and HS256 JWT bearer tokens (`PyJWT`), enforcing strict per-user resource isolation.
