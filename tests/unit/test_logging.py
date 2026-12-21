@@ -9,6 +9,7 @@ from app.core.logging import (
     _DATE_FORMAT,
     _LOG_FORMAT,
     _ShortNameFilter,
+    configure_logging,
     get_request_id,
     reset_request_id,
     set_request_id,
@@ -80,3 +81,45 @@ def test_redis_manager_propagates_correlation_id_to_celery() -> None:
         args=[str(video_id)],
         headers={"correlation_id": "corr-789"},
     )
+
+
+def test_configure_logging_writes_to_per_run_file_and_prunes_old(tmp_path) -> None:
+    """configure_logging creates a per-run log file and keeps at most max_files."""
+    import os
+    from pathlib import Path
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+
+    # Pre-create 5 older log files
+    for idx in range(5):
+        old_file = log_dir / f"app_20260101_00000{idx}_1.log"
+        old_file.write_text(f"old-{idx}\n", encoding="utf-8")
+        os.utime(old_file, (1000 + idx, 1000 + idx))
+
+    configure_logging("INFO", log_file=str(log_dir / "app.log"), max_files=5)
+
+    test_logger = logging.getLogger("app.test_file_logger")
+    test_logger.info("File log check ok")
+
+    root_logger = logging.getLogger()
+    created_handlers = [
+        h
+        for h in root_logger.handlers
+        if isinstance(h, logging.FileHandler)
+        and Path(h.baseFilename).parent.resolve() == log_dir.resolve()
+    ]
+    assert len(created_handlers) == 1
+    created_handlers[0].flush()
+
+    log_files = sorted(p.name for p in log_dir.glob("*.log"))
+    assert len(log_files) == 5
+    # Oldest file (000000) was pruned; newest 4 + new run file remain
+    assert "app_20260101_000000_1.log" not in log_files
+    assert "INFO | test_file_logger | File log check ok" in Path(
+        created_handlers[0].baseFilename
+    ).read_text(encoding="utf-8")
+
+    # Clean up file handler from root logger
+    root_logger.removeHandler(created_handlers[0])
+    created_handlers[0].close()

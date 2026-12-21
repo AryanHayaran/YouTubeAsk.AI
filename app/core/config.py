@@ -16,7 +16,9 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
+    LOG_FILE: str = "logs/app.log"
     API_V1_PREFIX: str = "/api/v1"
+    CORS_ORIGINS: list[str] = ["http://localhost:5173"]
 
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"
@@ -42,6 +44,8 @@ class Settings(BaseSettings):
     LLM_API_BASE_URL: str = "https://api.openai.com/v1"
     LLM_API_KEY: str = ""
     LLM_MODEL: str = "gpt-4o-mini"
+    LLM_TEMPERATURE: float | None = None
+    RAG_MAX_COSINE_DISTANCE: float = 0.75
 
     @property
     def async_database_url(self) -> str:

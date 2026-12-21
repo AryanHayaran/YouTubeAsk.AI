@@ -63,9 +63,17 @@ class VectorStore:
         conversation_id: uuid.UUID,
         query_embedding: list[float],
         top_k: int = 5,
+        max_distance: float | None = None,
     ) -> list[RetrievedChunk]:
         """Return top_k most similar chunks from READY videos in the conversation."""
         distance_expr = TranscriptChunk.embedding.cosine_distance(query_embedding)
+        filters = [
+            Video.conversation_id == conversation_id,
+            Video.status == VideoStatus.READY.value,
+        ]
+        if max_distance is not None:
+            filters.append(distance_expr <= max_distance)
+
         stmt = (
             select(
                 TranscriptChunk.id,
@@ -77,10 +85,7 @@ class VectorStore:
                 distance_expr.label("distance"),
             )
             .join(Video, TranscriptChunk.video_id == Video.id)
-            .where(
-                Video.conversation_id == conversation_id,
-                Video.status == VideoStatus.READY.value,
-            )
+            .where(*filters)
             .order_by(distance_expr.asc())
             .limit(top_k)
         )

@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 
 import httpx
@@ -8,6 +9,8 @@ from youtube_transcript_api import (
     VideoUnavailable,
     YouTubeTranscriptApi,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class PermanentProcessingError(Exception):
@@ -44,13 +47,13 @@ class YouTubeClient:
             with httpx.Client(timeout=self._timeout) as client:
                 response = client.get(url, params=params)
         except httpx.HTTPError as exc:
-            raise TransientProcessingError(f"Failed to reach YouTube oEmbed: {exc}") from exc
+            raise TransientProcessingError("Failed to reach YouTube metadata service.") from exc
 
         if response.status_code in (400, 401, 403, 404):
             return None, None
         if response.status_code >= 500 or response.status_code == 429:
             raise TransientProcessingError(
-                f"YouTube oEmbed returned HTTP {response.status_code}."
+                f"YouTube metadata service returned HTTP {response.status_code}."
             )
         if response.status_code != 200:
             return None, None
@@ -58,22 +61,67 @@ class YouTubeClient:
         data = response.json()
         title = data.get("title")
         channel_name = data.get("author_name")
+        logger.info(
+            "YouTube metadata fetched (youtube_id=%s, title=%r)",
+            youtube_video_id,
+            str(title)[:80] if title else None,
+        )
         return (
             str(title)[:500] if title else None,
             str(channel_name)[:255] if channel_name else None,
         )
 
+    def _fetch_any_available_transcript(
+        self,
+        api: YouTubeTranscriptApi,
+        youtube_video_id: str,
+    ):
+        """Fall back to the first available transcript language if English is absent."""
+        transcript_list = api.list(youtube_video_id)
+        first_transcript = next(iter(transcript_list), None)
+        if first_transcript is None:
+            raise PermanentProcessingError("No transcript is available for this video.")
+        return first_transcript.fetch()
+
     def fetch_transcript(self, youtube_video_id: str) -> list[TranscriptSegment]:
         """Fetch transcript segments for a YouTube video ID."""
+        api = YouTubeTranscriptApi()
         try:
-            api = YouTubeTranscriptApi()
-            fetched = api.fetch(youtube_video_id)
-        except (TranscriptsDisabled, NoTranscriptFound, VideoUnavailable) as exc:
-            raise PermanentProcessingError(f"Transcript unavailable: {exc}") from exc
+            fetched = api.fetch(
+                youtube_video_id,
+                languages=("en", "en-IN", "en-US", "en-GB"),
+            )
+        except NoTranscriptFound:
+            try:
+                fetched = self._fetch_any_available_transcript(api, youtube_video_id)
+            except PermanentProcessingError:
+                raise
+            except (TranscriptsDisabled, NoTranscriptFound) as exc:
+                logger.debug("No fallback transcript for %s: %s", youtube_video_id, exc)
+                raise PermanentProcessingError(
+                    "No transcript is available for this video."
+                ) from exc
+            except VideoUnavailable as exc:
+                raise PermanentProcessingError(
+                    "This video is unavailable or private."
+                ) from exc
+            except CouldNotRetrieveTranscript as exc:
+                logger.warning("Transcript retrieval failed for %s: %s", youtube_video_id, exc)
+                raise TransientProcessingError(
+                    "Could not retrieve transcript from YouTube."
+                ) from exc
+        except TranscriptsDisabled as exc:
+            raise PermanentProcessingError("Captions are disabled for this video.") from exc
+        except VideoUnavailable as exc:
+            raise PermanentProcessingError("This video is unavailable or private.") from exc
         except CouldNotRetrieveTranscript as exc:
-            raise TransientProcessingError(f"Could not retrieve transcript: {exc}") from exc
+            logger.warning("Transcript retrieval failed for %s: %s", youtube_video_id, exc)
+            raise TransientProcessingError(
+                "Could not retrieve transcript from YouTube."
+            ) from exc
         except Exception as exc:
-            raise TransientProcessingError(f"Unexpected transcript error: {exc}") from exc
+            logger.warning("Unexpected transcript error for %s: %s", youtube_video_id, exc)
+            raise TransientProcessingError("Failed to fetch transcript from YouTube.") from exc
 
         segments: list[TranscriptSegment] = []
         for item in fetched:
@@ -94,4 +142,9 @@ class YouTubeClient:
 
         if not segments:
             raise PermanentProcessingError("Video transcript is empty.")
+        logger.info(
+            "YouTube transcript fetched (youtube_id=%s, segments=%d)",
+            youtube_video_id,
+            len(segments),
+        )
         return segments
